@@ -1,0 +1,8 @@
+.DS_Store
+__pycache__/
+*.pyc
+signals/.venv/
+signals/cache/
+signals/out/
+kite-exit-guard/data/
+signals/portfolio.csv

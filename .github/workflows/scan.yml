@@ -1,0 +1,68 @@
+name: Daily signal scan
+
+# Runs the scan on GitHub's machines after NSE publishes the day's closing files
+# (about 6 pm India time), and whenever it is started by hand from the Actions tab.
+on:
+  schedule:
+    - cron: "30 13 * * 1-5"   # 7:00 pm India time, Monday to Friday
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: scan
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: signals/requirements.txt
+
+      - run: pip install --quiet -r signals/requirements.txt
+
+      # Prices and company results from earlier runs, so only new data is fetched.
+      - name: Restore downloaded data
+        uses: actions/cache/restore@v4
+        with:
+          path: signals/cache
+          key: scan-data-${{ github.run_id }}
+          restore-keys: scan-data-
+
+      # --public: the signal lists only. No mock portfolio is in this repo or on the page.
+      - name: Run the scan
+        run: python signals/scan.py --fresh --public
+
+      - name: Keep downloaded data for the next run
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: signals/cache
+          key: scan-data-${{ github.run_id }}
+
+      - name: Lay out the web page
+        run: |
+          mkdir site
+          cp signals/out/report.html site/index.html
+          cp signals/out/*.csv site/
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Publish to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
