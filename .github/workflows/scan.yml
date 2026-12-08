@@ -42,7 +42,8 @@ jobs:
           key: scan-data-${{ github.run_id }}
           restore-keys: scan-data-
 
-      # --public: the signal lists only. No mock portfolio is in this repo or on the page.
+      # --public builds signals/public: the lists, plus price files the page uses to value a
+      # mock portfolio that each reader keeps in their own browser. No holdings are in this repo.
       - name: Run the scan
         run: python signals/scan.py --fresh --public
 
@@ -53,15 +54,9 @@ jobs:
           path: signals/cache
           key: scan-data-${{ github.run_id }}
 
-      - name: Lay out the web page
-        run: |
-          mkdir site
-          cp signals/out/report.html site/index.html
-          cp signals/out/*.csv site/
-
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: signals/public
 
       - name: Publish to GitHub Pages
         id: deploy

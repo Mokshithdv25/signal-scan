@@ -63,11 +63,20 @@ It prints two addresses. Open either one on a phone that is on the same Wi-Fi. T
 
 ## On the web, without the laptop
 
-`.github/workflows/scan.yml` runs the scan on GitHub every weekday evening (India time) and publishes the result with GitHub Pages. The page is public and read-only: it has the signal lists but no mock portfolio, and `portfolio.csv` is never uploaded (it is in `.gitignore`). GitHub starts scheduled runs late, sometimes by hours. To run one right away, use "Run workflow" on the repo's Actions tab.
+`.github/workflows/scan.yml` runs the scan on GitHub every weekday evening (India time) and publishes the result with GitHub Pages. GitHub starts scheduled runs late, sometimes by hours. To run one right away, use "Run workflow" on the repo's Actions tab.
+
+The page is public, so nothing personal is built into it:
+
+- **Mock portfolio:** on the web page it is kept in your browser's own storage and worked out there, from price files published beside the page. It is never uploaded, and `portfolio.csv` is never committed (it is in `.gitignore`). Each device has its own; **Export** saves a `portfolio.csv` and **Import** loads one, including the laptop's `signals/portfolio.csv`.
+- **Limits of that:** clearing the browser's site data erases it, and buy dates can go back about a year, which is as far as the published index history reaches.
 
 ```sh
-signals/run.sh --public   # build that public copy here (it replaces out/report.html until the next normal run)
+signals/run.sh --public   # build the web copy here, in signals/public (out/ is left alone)
 ```
+
+## Watchlist
+
+Press ☆ beside any stock, on any list, to put it on the Watchlist tab. That tab shows each watched stock's price moves and which lists it is on today, and has a box to add any scanned stock by symbol. The watchlist is kept in the browser, on the web page and the laptop page alike, so each device (and each address the page is opened from) has its own.
 
 ## The signals
 

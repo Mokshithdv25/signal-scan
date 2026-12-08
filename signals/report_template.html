@@ -90,6 +90,12 @@
   button.mini { padding: 0 7px; font-size: 12px; line-height: 20px; margin-left: 6px; color: var(--muted); }
   button.mini:hover, button.btn:hover { border-color: var(--muted); color: var(--ink); }
   button.btn.primary:hover { color: var(--bg); }
+  button.mini.star { font-size: 14px; }
+  button.mini.star.on { color: var(--accent); border-color: var(--accent); }
+  #watchadd input { width: 230px; }
+  .pfhead .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  dialog textarea { display: block; width: 100%; min-height: 110px; margin-top: 3px; font: 12px/1.4 ui-monospace, Menlo, monospace;
+    background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; padding: 6px; }
   /* mock portfolio */
   .pfhead { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
   .pfhead p { margin: 0; color: var(--muted); max-width: 760px; }
@@ -186,7 +192,10 @@
     .tile .val { grid-column: 2; grid-row: 1 / span 2; font-size: 21px; margin: 0; }
     .card { padding: 12px 10px 6px; }
     .tip { min-width: 170px; }
-    .pfhead button { width: 100%; }
+    .pfhead .acts { width: 100%; }
+    .pfhead button { flex: 1; }
+    #watchadd { grid-template-columns: 1fr auto; }
+    #watchadd input { width: 100%; font-size: 16px; }
     dialog { padding: 16px; }
     dialog .btns button { flex: 1; }
     #toast { left: 12px; right: 12px; transform: none; text-align: center; bottom: calc(16px + env(safe-area-inset-bottom)); }
@@ -209,6 +218,11 @@
   <div class="tabs" id="tabs" role="tablist"></div>
   <p class="rule" id="rule"></p>
   <details class="left" id="left" hidden><summary></summary><div></div></details>
+  <form class="controls" id="watchadd" hidden>
+    <label>Add a stock <input type="text" id="watchsym" placeholder="NSE symbol, for example TCS" autocapitalize="characters" autocomplete="off" list="allsyms"></label>
+    <button type="submit" class="btn">Add to watchlist</button>
+  </form>
+  <datalist id="allsyms"></datalist>
   <div class="panel" id="listpanel"><table id="table"></table><div class="empty" id="empty" hidden>Nothing matches.</div></div>
   <section id="pf" hidden></section>
   <footer id="foot"></footer>
@@ -222,6 +236,15 @@ const R = DATA.rules;
 // is opened through signals/serve.sh, which is also what lets the page save changes.
 let PF = DATA.portfolio || {asof: DATA.asof, benchmarks: [], bench: [], summary: {}, holdings: [], closed: [], series: null, problems: []};
 let LIVE = false;
+// The copy published on the web has no server behind it. There the mock portfolio is kept in
+// this browser's own storage and valued here, from price files published beside the page.
+const BROWSER = !!DATA.public;
+const ALL = new Map((DATA.all || []).map(r => [r.sym, r]));
+function stored(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v == null ? fallback : v; } catch (e) { return fallback; } }
+function keep(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; } }
+// The watchlist is kept in this browser on every kind of page.
+let WATCH = [].concat(stored('signal-watch', [])).filter(s => typeof s === 'string');
+let LOTS = BROWSER ? [].concat(stored('signal-lots', [])).filter(l => l && typeof l.symbol === 'string') : [];
 
 const fmt = {
   pct(v) { if (v == null) return ['–', 'muted']; const s = (v > 0 ? '+' : '') + v.toFixed(Math.abs(v) >= 100 ? 0 : 1) + '%';
@@ -291,9 +314,11 @@ const TABS = [
    rule: `Both at once: latest quarter's net profit up ${R.yoy_profit_pct}% or more on the same quarter last year, and a PEG of ${R.peg_max} or less (current P/E divided by annualised profit growth over the last 8 quarters). "Cheap growth ★" marks those also up ${R.qoq_profit_pct}% or more on the previous quarter. Stocks on the Up big list are kept off this one, since momentum has its own list.`},
   {id: 'dips', label: 'Deep dips', cols: ['stock','ind','mcap','price','peak','dd','pethen','pe','pechg','pchg','tags'],
    rule: `Price down ${R.dip_price_pct}% or more from its ${R.dip_lookback_years}-year high and P/E down ${R.dip_pe_pct}% or more from where it was at that high. "Profit since high" shows whether the business grew or shrank while the price fell.`},
+  {id: 'watch', label: 'Watchlist', watch: true, cols: ['stock','ind','mcap','price','r1w','r1m','r3m','off52','yoy','pe','tags'],
+   rule: 'Stocks you marked with ☆, with the lists each one is on today. The watchlist is kept in this browser only, so each device has its own.'},
   {id: 'portfolio', label: 'Mock portfolio', custom: true,
    rule: 'A paper portfolio: no real money and no orders. Each buy and sell is booked at that day\'s closing price. It is measured against the same money put into each index on the same days.'},
-].filter(t => !(DATA.public && t.custom));  // the public copy carries no portfolio
+];
 
 let active = 'multi', sortKey = null, sortDir = 1;
 try { active = localStorage.getItem('signal-tab') || active; } catch (e) {}
@@ -305,6 +330,9 @@ function stockCell(td, r) {
   const a = el('a', null, r.sym); a.href = 'https://www.screener.in/company/' + encodeURIComponent(r.sym) + '/'; a.target = '_blank'; a.rel = 'noopener';
   td.append(a);
   if (r.flag) { const w = el('span', 'warn', '⚠'); w.title = r.flag; td.append(w); }
+  const on = WATCH.includes(r.sym), w = el('button', 'mini star' + (on ? ' on' : ''), on ? '★' : '☆');
+  w.type = 'button'; w.title = on ? `Take ${r.sym} off the watchlist` : `Add ${r.sym} to the watchlist`;
+  w.setAttribute('aria-label', w.title); w.setAttribute('aria-pressed', on); w.onclick = () => toggleWatch(r.sym); td.append(w);
   if (LIVE) {
     const b = el('button', 'mini', '+'); b.type = 'button'; b.title = `Add ${r.sym} to the mock portfolio`; b.setAttribute('aria-label', b.title);
     b.onclick = () => openAdd(r.sym); td.append(b);
@@ -319,6 +347,13 @@ function tagCell(td, r) {
   if (held) td.append(el('span', 'chip held', 'Held'));
   if (!tags.length && !r.hot_sector && !held) td.append(el('span', 'muted', '–'));
 }
+function toggleWatch(sym) {
+  const i = WATCH.indexOf(sym);
+  if (i >= 0) WATCH.splice(i, 1); else WATCH.push(sym);
+  toast(!keep('signal-watch', WATCH) ? 'This browser would not save the watchlist (private browsing can block it).'
+        : i >= 0 ? `${sym} taken off the watchlist` : `${sym} added to the watchlist`);
+  render();
+}
 function hitCell(td, r) {
   const m = r.mover || '';
   if (m.includes('1m')) td.append(el('span', 'chip', '1 month'));
@@ -332,7 +367,7 @@ function actionCell(td, r) {
 }
 
 function rowsFor(tab) {
-  let rows = DATA[tab.id].slice();
+  let rows = tab.watch ? WATCH.map(s => ALL.get(s) || {sym: s, name: 'Not in the latest scan', tags: []}) : DATA[tab.id].slice();
   const q = document.getElementById('find').value.trim().toLowerCase();
   if (tab.sector) {
     if (document.getElementById('hotonly').checked) rows = rows.filter(r => r.hot);
@@ -382,7 +417,7 @@ function render() {
   const tabs = document.getElementById('tabs'); tabs.replaceChildren();
   for (const t of TABS) {
     const b = el('button', 'tab', t.label); b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', t.id === active);
-    b.append(el('b', null, String(t.custom ? PF.holdings.length : t.sector ? DATA[t.id].filter(s => s.hot).length : DATA[t.id].length)));
+    b.append(el('b', null, String(t.custom ? PF.holdings.length : t.watch ? WATCH.length : t.sector ? DATA[t.id].filter(s => s.hot).length : DATA[t.id].length)));
     b.onclick = () => { active = t.id; sortKey = null; sortDir = 1; try { localStorage.setItem('signal-tab', active); } catch (e) {} render(); };
     tabs.append(b);
     if (t.id === active) requestAnimationFrame(() => { tabs.scrollLeft = b.offsetLeft - (tabs.clientWidth - b.offsetWidth) / 2; });
@@ -399,6 +434,7 @@ function render() {
   document.getElementById('controls').hidden = !!tab.custom;
   document.getElementById('listpanel').hidden = !!tab.custom;
   document.getElementById('pf').hidden = !tab.custom;
+  document.getElementById('watchadd').hidden = !tab.watch;
   document.getElementById('hotwrap').hidden = !tab.sector;
   document.getElementById('winwrap').hidden = tab.id !== 'movers';
   const L = DATA.left_out || {}, groups = ({
@@ -417,7 +453,8 @@ function render() {
   if (tab.custom) return renderPortfolio();
   const rows = rowsFor(tab);
   drawTable(document.getElementById('table'), tab.cols, rows, true);
-  document.getElementById('empty').hidden = rows.length > 0;
+  const empty = document.getElementById('empty'); empty.hidden = rows.length > 0;
+  empty.textContent = tab.watch && !WATCH.length ? 'Nothing on the watchlist yet. Press ☆ beside any stock, or add a symbol above.' : 'Nothing matches.';
 }
 
 // ---------------------------------------------------------------- mock portfolio
@@ -430,10 +467,19 @@ function renderPortfolio() {
   const box = document.getElementById('pf'); box.replaceChildren();
   const s = PF.summary, any = PF.holdings.length + PF.closed.length > 0;
   const head = el('div', 'pfhead');
-  head.append(el('p', null, LIVE
+  head.append(el('p', null, BROWSER
+    ? 'Kept in this browser only: nothing is uploaded, and your other devices do not see it. Press + beside any stock to add it here, or use the button. Export saves a copy you can Import on another device.'
+    : LIVE
     ? 'Press + beside any stock on the other tabs to add it here, or use the button.'
     : 'Read-only view. To add or sell from this page, open it with signals/serve.sh. You can also add rows to signals/portfolio.csv and run the scan again.'));
-  if (LIVE) { const b = el('button', 'btn primary', 'Add a stock'); b.type = 'button'; b.onclick = () => openAdd(''); head.append(b); }
+  if (LIVE) {
+    const acts = el('div', 'acts'), b = el('button', 'btn primary', 'Add a stock'); b.type = 'button'; b.onclick = () => openAdd(''); acts.append(b);
+    if (BROWSER) {
+      const im = el('button', 'btn', 'Import'), ex = el('button', 'btn', 'Export'); im.type = ex.type = 'button';
+      im.onclick = openImport; ex.onclick = exportLots; ex.disabled = !LOTS.length; acts.append(im, ex);
+    }
+    head.append(acts);
+  }
   box.append(head);
   for (const p of PF.problems || []) box.append(el('p', 'left', '⚠ ' + p));
   if (!any) { const e = el('div', 'panel'); e.append(el('div', 'empty', 'No holdings yet.')); box.append(e); return; }
@@ -546,7 +592,159 @@ function drawChart(card, series) {
 }
 
 // ---------------------------------------------------------------- changing the portfolio (needs signals/serve.sh)
+// ---- the web copy: prices are fetched, the portfolio is worked out here (mirrors portfolio.py)
+const pxCache = new Map(); let DAYS = null;
+const isDate = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !isNaN(Date.parse(d));
+async function loadDays() {
+  if (!DAYS) { const r = await fetch('px/_days.json'); if (!r.ok) throw new Error('prices'); DAYS = await r.json(); }
+  return DAYS;
+}
+async function loadPx(sym) {   // null when the page has no prices for that symbol
+  if (!pxCache.has(sym)) {
+    const r = await fetch('px/' + encodeURIComponent(sym) + '.json');
+    if (!r.ok && r.status !== 404) throw new Error('prices');
+    let v = r.ok ? await r.json() : null; const n = (await loadDays()).days.length;
+    if (v && v.length !== n) v = v.length > n ? v.slice(v.length - n) : new Array(n - v.length).fill(null).concat(v);
+    pxCache.set(sym, v);
+  }
+  return pxCache.get(sym);
+}
+// Position of the first session on or after `day` on which the stock has a price.
+function firstSession(px, days, day) {
+  let p = days.findIndex(d => d >= day);
+  if (p < 0) return null;
+  while (p < px.length && px[p] == null) p++;
+  return p < px.length ? p : null;
+}
+async function computePF(lots) {
+  const {days, bench: B} = await loadDays(), n = days.length, names = Object.keys(B);
+  const gainNow = new Array(n).fill(0), heldBefore = new Array(n).fill(0);
+  const holdings = [], closed = [], problems = [], starts = [];
+  const dayNo = d => Date.parse(d + 'T00:00:00Z') / 864e5;
+  for (const lot of lots) {
+    const sym = lot.symbol, amount = parseFloat(lot.amount), buy = lot.buy_date, sell = lot.sell_date || null;
+    if (!isFinite(amount) || !isDate(buy) || (sell && !isDate(sell))) { problems.push(`${sym}: the amount or a date could not be read, so the row is not counted.`); continue; }
+    const raw = await loadPx(sym);
+    if (!raw) { problems.push(`${sym}: not in the price data, so the row is not counted.`); continue; }
+    const first = raw.findIndex(v => v != null);
+    if (!(amount > 0) || first < 0) { problems.push(`${sym}: the amount must be above zero and the stock must have prices.`); continue; }
+    if (buy < days[first]) { problems.push(`${sym}: bought on ${buy}, before the prices on this page start (${days[first]}), so it is not counted.`); continue; }
+    const p0 = firstSession(raw, days, buy);
+    if (p0 == null) { problems.push(`${sym}: no closing price on or after ${buy} yet, so it is not counted.`); continue; }
+    if (sell && sell < buy) { problems.push(`${sym}: the sell date is before the buy date, so the row is not counted.`); continue; }
+    const px = raw.slice(); for (let i = 1; i < n; i++) if (px[i] == null) px[i] = px[i - 1];  // carry the last price across days it did not trade
+    let p1 = n - 1, sold = false;
+    if (sell) { const ps = firstSession(raw, days, sell); if (ps != null) { p1 = ps; sold = true; } }
+    const units = amount / px[p0];
+    for (let i = p0 + 1; i <= p1; i++) { gainNow[i] += units * px[i]; heldBefore[i] += units * px[i - 1]; }
+    starts.push(p0);
+    const value = units * px[p1], m = ALL.get(sym) || {};
+    const row = {id: String(lot.id), sym, name: m.name || sym, industry: m.industry || null, buy_date: days[p0], amount,
+                 buy_price: px[p0], price: px[p1], value, gain: value - amount, ret: (value / amount - 1) * 100,
+                 days: Math.round(dayNo(days[p1]) - dayNo(days[p0])), note: lot.note || '', bench: {}};
+    for (const b of names) { const b0 = B[b][p0], b1 = B[b][p1]; row.bench[b] = b0 != null && b1 != null && b0 > 0 ? (b1 / b0 - 1) * 100 : null; }
+    if (sold) { row.sell_date = days[p1]; closed.push(row); }
+    else {
+      let hi = px[p0]; for (let i = p0; i <= p1; i++) hi = Math.max(hi, px[i]);
+      row.from_high = (px[p1] / hi - 1) * 100; row.tags = m.tags || []; row.flag = m.flag || ''; holdings.push(row);
+    }
+  }
+  const rows = holdings.concat(closed), sum = (list, f) => list.reduce((t, r) => t + f(r), 0);
+  const invested = sum(rows, r => r.amount), openCost = sum(holdings, r => r.amount), openValue = sum(holdings, r => r.value);
+  const closedCost = sum(closed, r => r.amount), proceeds = sum(closed, r => r.value), gain = openValue + proceeds - invested;
+  const summary = {invested, open_cost: openCost, value: openValue, unrealised: openValue - openCost, realised: proceeds - closedCost,
+                   gain, ret: invested ? gain / invested * 100 : null, n_open: holdings.length, n_closed: closed.length};
+  const bench = names.map(b => {
+    if (!rows.length || rows.some(r => r.bench[b] == null)) return {name: b, gain: null, ret: null, diff: null};
+    const g = sum(rows, r => r.amount * r.bench[b] / 100), ret = g / invested * 100;
+    return {name: b, gain: g, ret, diff: summary.ret - ret};
+  });
+  let series = null;
+  if (starts.length) {
+    const t0 = Math.min(...starts), line = [100]; let level = 100;
+    for (let i = t0 + 1; i < n; i++) { level *= heldBefore[i] > 0 ? gainNow[i] / heldBefore[i] : 1; line.push(level); }
+    const lines = {Portfolio: line};
+    for (const b of names) { const base = B[b][t0]; lines[b] = base != null && base > 0 ? B[b].slice(t0).map(x => x == null ? null : x / base * 100) : null; }
+    series = {dates: days.slice(t0), lines};
+  }
+  const order = key => (a, b) => (a[key] === b[key] ? parseInt(b.id) - parseInt(a.id) : a[key] < b[key] ? 1 : -1);
+  return {asof: days[n - 1], benchmarks: names, bench_from: days[0], summary, bench,
+          holdings: holdings.sort(order('buy_date')), closed: closed.sort(order('sell_date')), series, problems};
+}
+async function localChange(action, body) {
+  let days;
+  try { days = (await loadDays()).days; } catch (e) { throw new Error('Could not load prices. Check the connection and try again.'); }
+  const lots = LOTS.map(l => ({...l}));
+  const find = id => { const l = lots.find(l => String(l.id) === String(id)); if (!l) throw new Error('That holding is no longer in the portfolio. Reload the page.'); return l; };
+  const prices = async sym => { try { return await loadPx(sym); } catch (e) { throw new Error('Could not load prices. Check the connection and try again.'); } };
+  if (action === 'add') {
+    const sym = body.symbol, px = await prices(sym);
+    if (!px || px.every(v => v == null)) throw new Error(`${sym || 'That'} is not in the price data. Use the NSE symbol of a mainboard stock.`);
+    if (!(isFinite(body.amount) && body.amount > 0 && body.amount <= 1e12)) throw new Error('The amount must be a number above zero.');
+    const first = px.findIndex(v => v != null);
+    if (body.date < days[first]) throw new Error(`Prices for ${sym} on this page start on ${days[first]}. Pick that date or later.`);
+    const pos = firstSession(px, days, body.date);
+    if (pos == null) throw new Error(`There is no closing price for ${sym} on or after ${body.date} yet. The latest is ${days[days.length - 1]}.`);
+    lots.push({id: String(Math.max(0, ...lots.map(l => parseInt(l.id) || 0)) + 1), symbol: sym, buy_date: days[pos],
+               amount: body.amount.toFixed(2), sell_date: '', note: ''});
+  } else if (action === 'sell') {
+    const lot = find(body.id);
+    if (lot.sell_date) throw new Error(`${lot.symbol} bought on ${lot.buy_date} is already marked as sold.`);
+    if (body.date < lot.buy_date) throw new Error('The sell date is before the buy date.');
+    const px = await prices(lot.symbol), pos = px ? firstSession(px, days, body.date) : null;
+    if (pos == null) throw new Error(`There is no closing price for ${lot.symbol} on or after ${body.date} yet.`);
+    lot.sell_date = days[pos];
+  } else if (action === 'remove') {
+    lots.splice(lots.indexOf(find(body.id)), 1);
+  } else if (action === 'replace') {
+    lots.splice(0, lots.length, ...body.lots);
+  }
+  let pf;
+  try { pf = await computePF(lots); } catch (e) { throw new Error('Could not load prices. Check the connection and try again.'); }
+  if (!keep('signal-lots', lots)) throw new Error('This browser would not save the change (private browsing can block it).');
+  LOTS = lots; PF = pf; render();
+}
+// ---- moving the browser's portfolio between devices, in the same layout as signals/portfolio.csv
+const LOT_FIELDS = ['id', 'symbol', 'buy_date', 'amount', 'sell_date', 'note'];
+function exportLots() {
+  const cell = v => { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  const text = [LOT_FIELDS.join(','), ...LOTS.map(l => LOT_FIELDS.map(k => cell(l[k])).join(','))].join('\n') + '\n';
+  const a = el('a'); a.href = URL.createObjectURL(new Blob([text], {type: 'text/csv'})); a.download = 'portfolio.csv';
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+function parseCsv(text) {
+  const rows = []; let row = [], cell = '', quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else quoted = false; } else cell += ch; }
+    else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); cell = ''; rows.push(row); row = []; }
+    else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => c.trim()));
+}
+function openImport() {
+  const file = el('input'); file.type = 'file'; file.accept = '.csv,text/csv,text/plain';
+  const area = el('textarea'); area.placeholder = 'id,symbol,buy_date,amount,sell_date,note\n1,TCS,2026-11-03,100000,,';
+  file.onchange = async () => { if (file.files[0]) area.value = await file.files[0].text(); };
+  askDialog('Import a portfolio', [el('p', null, 'Choose a portfolio.csv (from Export here, or from signals/portfolio.csv on the laptop), or paste its contents. This replaces the holdings saved in this browser.'),
+    field('File', file), field('Or paste', area)], 'Import', async () => {
+    const rows = parseCsv(area.value.replace(/^\uFEFF/, ''));
+    if (rows.length < 2) throw new Error('There are no rows to import.');
+    const head = rows[0].map(h => h.trim().toLowerCase());
+    for (const need of ['symbol', 'buy_date', 'amount']) if (!head.includes(need)) throw new Error(`The first line must name the columns, including ${need}.`);
+    const lots = rows.slice(1).map(r => Object.fromEntries(LOT_FIELDS.map(k => [k, (r[head.indexOf(k)] || '').trim()]))).filter(l => l.symbol);
+    const seen = new Set(); let next = Math.max(0, ...lots.map(l => /^\d+$/.test(l.id) ? parseInt(l.id) : 0)) + 1;
+    for (const l of lots) { if (!/^\d+$/.test(l.id) || seen.has(l.id)) l.id = String(next++); seen.add(l.id); l.symbol = l.symbol.toUpperCase(); }
+    await localChange('replace', {lots});
+    toast(`Imported ${lots.length} purchase${lots.length === 1 ? '' : 's'}`);
+  });
+}
+
 async function api(action, body) {
+  if (BROWSER) return localChange(action, body);
   let res;
   try { res = await fetch('api/portfolio/' + action, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); }
   catch (e) { throw new Error('Could not reach the report server. Start it again with signals/serve.sh.'); }
@@ -575,7 +773,7 @@ function dateInput(value, min) {
   const i = el('input'); i.type = 'date'; i.value = value; i.max = PF.asof; if (min) i.min = min; i.required = true; return i;
 }
 function openAdd(sym) {
-  const s = el('input'); s.type = 'text'; s.value = sym; s.required = true; s.placeholder = 'NSE symbol, for example TCS'; s.autocapitalize = 'characters';
+  const s = el('input'); s.type = 'text'; s.value = sym; s.required = true; s.placeholder = 'NSE symbol, for example TCS'; s.autocapitalize = 'characters'; s.setAttribute('list', 'allsyms'); s.autocomplete = 'off';
   const a = el('input'); a.type = 'number'; a.min = '1'; a.step = 'any'; a.required = true; a.value = '100000';
   try { a.value = localStorage.getItem('signal-amount') || a.value; } catch (e) {}
   const day = dateInput(PF.asof, PF.bench_from);
@@ -608,6 +806,7 @@ const foot = document.getElementById('foot');
   `Coverage: ${cov.listed.toLocaleString('en-IN')} NSE mainboard stocks listed, ${cov.priced.toLocaleString('en-IN')} with usable prices, ${cov.scanned.toLocaleString('en-IN')} trade at least ₹${R.min_turnover_cr} cr a day. Stocks without a recent result on Yahoo cannot appear on the cheap growth or dip lists.`,
   'Profit is net profit to shareholders. Yahoo keeps only about five quarters, so 8-quarter growth and the P/E at an earlier high are estimated from annual results plus the latest trailing-twelve-month figure. Stocks that went from a loss to a profit are left off the cheap growth list because a percentage is meaningless there.',
   '⚠ marks a row to double-check; hover or tap it for the reason. Either the price history shows a one-day move larger than exchange limits normally allow (usually an unadjusted split, bonus or demerger), or Yahoo\'s profit figures for the quarter disagree or are a quarter old.',
+  'Watchlist: kept in this browser only, so a phone and a laptop each have their own.' + (BROWSER ? ' On this web page the mock portfolio is kept the same way: it is never uploaded, clearing the browser\'s site data erases it, and buy dates can go back about a year (' + (PF.bench_from || '') + ').' : ''),
   'Mock portfolio: stock prices are adjusted for splits and dividends, so a buy price can differ a little from the price quoted that day, and gains include dividends. NSE\'s indices here do not include dividends, which gives the portfolio a small head start, typically around 1% a year. No brokerage, tax or slippage is taken off.',
 ].forEach(t => foot.append(el('p', null, t)));
 for (const [value, text] of [['', 'either rule'], ['1m', `up ${R.mover_1m_pct}%+ in a month`],
@@ -626,9 +825,22 @@ let widthTimer; window.addEventListener('resize', () => { clearTimeout(widthTime
   const card = document.querySelector('#pf .card');
   if (card && !document.getElementById('pf').hidden && card.dataset.w && Math.abs(card.clientWidth - 28 - card.dataset.w) > 20 && document.activeElement.tagName !== 'INPUT') drawChart(card, PF.series);
 }, 200); });
+for (const r of DATA.all || []) { const o = el('option'); o.value = r.sym; o.label = r.name || ''; document.getElementById('allsyms').append(o); }
+document.getElementById('watchadd').addEventListener('submit', e => {
+  e.preventDefault();
+  const box = document.getElementById('watchsym'), sym = box.value.trim().toUpperCase();
+  if (!sym) return;
+  if (!ALL.has(sym)) return toast(`${sym} is not among the ${ALL.size.toLocaleString('en-IN')} stocks in the latest scan. Use its NSE symbol.`);
+  if (WATCH.includes(sym)) return toast(`${sym} is already on the watchlist`);
+  box.value = ''; toggleWatch(sym);
+});
+if (BROWSER) {
+  LIVE = true;
+  if (LOTS.length) computePF(LOTS).then(pf => { PF = pf; render(); }).catch(() => toast('Could not load prices for the mock portfolio. Reload to try again.'));
+}
 render();
 // Opened through signals/serve.sh? Then take the saved portfolio from it and switch on editing.
-if (location.protocol.startsWith('http') && !DATA.public) {
+if (location.protocol.startsWith('http') && !BROWSER) {
   fetch('api/portfolio').then(r => r.ok ? r.json() : null).then(j => { if (j && j.portfolio) { PF = j.portfolio; LIVE = true; render(); } }).catch(() => {});
 }
 </script>

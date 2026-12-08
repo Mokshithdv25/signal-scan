@@ -6,3 +6,4 @@ signals/cache/
 signals/out/
 kite-exit-guard/data/
 signals/portfolio.csv
+signals/public/

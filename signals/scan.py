@@ -17,6 +17,7 @@ import io
 import json
 import logging
 import re
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -985,7 +986,40 @@ def build(uni: pd.DataFrame, close: pd.DataFrame, volume: pd.DataFrame, funda: d
         "dips": pick("Dip", "dd", reverse=False),
         "multi": sorted([r for r in stocks.values() if len(r["tags"]) >= 2],
                         key=lambda r: (-len(r["tags"]), -(r.get("r1m") or 0))),
+        # Every scanned stock in brief, so the page's watchlist can show any of them.
+        "all": [{k: r.get(k) for k in WATCH_FIELDS} for r in sorted(stocks.values(), key=lambda r: r["sym"])],
     }
+
+
+WATCH_FIELDS = ["sym", "name", "industry", "mcap", "price", "r1w", "r1m", "r3m", "off52", "yoy", "pe",
+                "tags", "flag", "hot_sector", "hot_in"]
+
+
+def write_price_files(close: pd.DataFrame, idx_close: pd.DataFrame) -> None:
+    """Closing prices, one small file per stock, for the public page.
+
+    That page keeps the mock portfolio in the reader's own browser and values it there,
+    so it needs prices it can fetch. The files cover the days the benchmark indices cover.
+    """
+    idx = idx_close.reindex(close.index).ffill(limit=3) if len(idx_close) else pd.DataFrame(index=close.index)
+    names = [b for b in portfolio.BENCHMARKS if b in idx.columns]
+    firsts = [f for f in (idx[b].first_valid_index() for b in names) if f is not None]
+    start = int(close.index.get_loc(max(firsts))) if firsts else max(len(close) - 253, 0)
+    window = close.iloc[start:]
+
+    def values(series):
+        return [None if v != v else round(float(v), 2) for v in series.to_numpy(dtype=float)]
+
+    folder = OUT / "px"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    (folder / "_days.json").write_text(json.dumps(
+        {"days": [d.date().isoformat() for d in window.index],
+         "bench": {b: values(idx[b].iloc[start:]) for b in names}}, separators=(",", ":")))
+    for sym in window.columns:
+        vals = values(window[sym])
+        if any(v is not None for v in vals):
+            (folder / f"{sym}.json").write_text(json.dumps(vals, separators=(",", ":")))
 
 
 def _clean(obj):
@@ -1037,8 +1071,12 @@ def main() -> int:
     ap.add_argument("--fresh", action="store_true",
                     help="download prices again even if they were downloaded in the last few hours")
     ap.add_argument("--public", action="store_true",
-                    help="build a copy for publishing: the signal lists only, with no mock portfolio in it")
+                    help="build the copy for the web in signals/public: no mock portfolio is built in, "
+                         "the page keeps one in the reader's own browser")
     args = ap.parse_args()
+    if args.public:
+        global OUT
+        OUT = ROOT / "public"  # the laptop's own report in out/ is left alone
 
     CACHE.mkdir(exist_ok=True)
     # One scan at a time: a run by hand and the automatic one must not write the same files together.
@@ -1082,6 +1120,9 @@ def main() -> int:
     if args.public:
         result["public"] = True
     report = write_outputs(result)
+    if args.public:
+        write_price_files(close, idx_close)
+        shutil.copyfile(report, OUT / "index.html")
 
     c = result["coverage"]
     log(f"scanned {c['scanned']} liquid stocks; {c['with_results']} have a recent quarterly result on Yahoo")

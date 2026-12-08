@@ -4,8 +4,26 @@
     {
       "name": "signal-report",
       "runtimeExecutable": "signals/.venv/bin/python",
-      "runtimeArgs": ["signals/serve.py", "--port", "8799"],
+      "runtimeArgs": [
+        "signals/serve.py",
+        "--port",
+        "8799"
+      ],
       "port": 8799
+    },
+    {
+      "name": "signal-web-copy",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8798",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "signals/public"
+      ],
+      "port": 8798
     }
   ]
 }
